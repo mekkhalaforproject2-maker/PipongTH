@@ -354,13 +354,14 @@ function analyzeHandSummary(hand, pongMelds) {
 }
 
 class PaipongGame {
-  constructor(numPlayers = 6, allowKheowWan = true, baseBet = 10) {
+  constructor(numPlayers = 6, allowKheowWan = true, baseBet = 10, allowDiscardPong = false) {
     if (![4, 5, 6, 7].includes(numPlayers)) {
       throw new Error("Paipong supports 4 to 7 players.");
     }
     this.numPlayers = numPlayers;
     this.allowKheowWan = allowKheowWan;
     this.baseBet = baseBet;
+    this.allowDiscardPong = allowDiscardPong;
     this.players = Array.from({ length: numPlayers }, (_, i) => ({
       index: i,
       name: i === 0 ? "ผู้เล่น 1 (เจ้ามือ)" : `ผู้เล่น ${i + 1}`,
@@ -490,6 +491,17 @@ class PaipongGame {
 
   canPong(player, card) {
     return player.hand.filter((c) => c.face === card.face).length >= 2;
+  }
+
+  findDiscardPongPlayer(discardedCard, discarderIndex) {
+    if (!this.allowDiscardPong || !discardedCard) return null;
+    for (let offset = 1; offset < this.numPlayers; offset++) {
+      const idx = (discarderIndex + offset) % this.numPlayers;
+      if (this.canPong(this.players[idx], discardedCard)) {
+        return idx;
+      }
+    }
+    return null;
   }
 
   drawFromDeck(playerIndex) {

@@ -210,6 +210,19 @@ body {
 .deck-card {
   background: #1b4332;
   border: 2px dashed #95d5b2;
+  color: #fff;
+  cursor: default;
+}
+
+.deck-card:enabled {
+  cursor: pointer;
+  border: 2px solid #ffd166;
+  box-shadow: 0 0 8px rgba(255, 209, 102, 0.35);
+}
+
+.deck-card:enabled:hover {
+  transform: translateY(-3px);
+  background: #245742;
 }
 
 .deck-num {
@@ -292,6 +305,13 @@ body {
   font-weight: bold;
 }
 
+.hand-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .hand-header {
   font-size: 12px;
   font-weight: bold;
@@ -344,6 +364,13 @@ body {
 .card-btn.recommended {
   border: 3px solid #00b4d8;
   background: #e0f7fa;
+}
+
+.card-btn.selected {
+  border: 3px solid #ff6f00;
+  background: #fff3cd;
+  transform: translateY(-8px);
+  box-shadow: 0 4px 10px rgba(255, 111, 0, 0.55);
 }
 
 .hidden {

@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>ไพ่ผ่องไทย ออนไลน์ (16:9)</title>
-  <link rel="stylesheet" href="style.css?v=2" />
+  <link rel="stylesheet" href="style.css?v=5" />
 </head>
 <body>
   <div class="app-shell">
@@ -30,6 +30,7 @@
         </select>
         <select id="gengSelect" title="ไพ่ในกล่องเก็ง"></select>
         <label class="chk"><input id="kheowWanChk" type="checkbox" checked /> เขียวหวาน</label>
+        <label class="chk"><input id="discardPongChk" type="checkbox" /> ผ่องไพ่ที่ตีได้</label>
         <label class="chk"><input id="tutorialChk" type="checkbox" checked /> สอนเล่น</label>
         <button id="refillBtn" class="btn btn-dark">+1000 ชิป</button>
         <button id="startBtn" class="btn btn-orange" disabled>เริ่มเกมใหม่</button>
@@ -53,10 +54,10 @@
         </div>
         <div class="piles-and-actions">
           <div class="pile-box">
-            <div class="deck-card">
+            <button id="deckPileBtn" class="deck-card" type="button" disabled title="คลิกเพื่อจั่วไพ่จากกอง">
               <div>กองจั่ว</div>
               <div id="deckCount" class="deck-num">120 ใบ</div>
-            </div>
+            </button>
           </div>
           <div class="pile-box">
             <div id="discardSlot" class="discard-empty">ไพ่ที่ตีล่าสุด<br />(ว่าง)</div>
@@ -64,6 +65,7 @@
           <div class="action-col">
             <button id="pickBtn" class="btn btn-green btn-lg" disabled>เก็บไพ่ที่ตี</button>
             <button id="drawBtn" class="btn btn-green btn-lg" disabled>จั่วไพ่จากกอง</button>
+            <button id="discardConfirmBtn" class="btn btn-orange btn-lg hidden">🗑️ ตีไพ่ที่เลือก</button>
             <button id="pongBtn" class="btn btn-red btn-lg hidden">ผ่อง (ตอง)!</button>
             <button id="passPongBtn" class="btn btn-dark hidden">ไม่ผ่อง</button>
           </div>
@@ -80,7 +82,10 @@
     <!-- Tutorial Banner + My Hand -->
     <footer class="hand-area">
       <div id="tutorialBanner" class="tutorial-banner hidden"></div>
-      <div id="handHeader" class="hand-header">ไพ่บนมือของคุณ:</div>
+      <div class="hand-header-row">
+        <div id="handHeader" class="hand-header">ไพ่บนมือของคุณ:</div>
+        <button id="sortHandBtn" class="btn btn-dark" type="button">🔀 เรียง: ตามแต้ม</button>
+      </div>
       <div id="handScroll" class="hand-scroll"></div>
     </footer>
   </div>
@@ -94,6 +99,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=2"></script>
+  <script src="app.js?v=5"></script>
 </body>
 </html>

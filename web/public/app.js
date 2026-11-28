@@ -18,6 +18,7 @@ const els = {
   betSelect: document.getElementById("betSelect"),
   gengSelect: document.getElementById("gengSelect"),
   kheowWanChk: document.getElementById("kheowWanChk"),
+  discardPongChk: document.getElementById("discardPongChk"),
   tutorialChk: document.getElementById("tutorialChk"),
   refillBtn: document.getElementById("refillBtn"),
   startBtn: document.getElementById("startBtn"),
@@ -29,16 +30,19 @@ const els = {
   seatsRow: document.getElementById("seatsRow"),
   statusText: document.getElementById("statusText"),
   turnTimerBadge: document.getElementById("turnTimerBadge"),
+  deckPileBtn: document.getElementById("deckPileBtn"),
   deckCount: document.getElementById("deckCount"),
   discardSlot: document.getElementById("discardSlot"),
   pickBtn: document.getElementById("pickBtn"),
   drawBtn: document.getElementById("drawBtn"),
+  discardConfirmBtn: document.getElementById("discardConfirmBtn"),
   pongBtn: document.getElementById("pongBtn"),
   passPongBtn: document.getElementById("passPongBtn"),
   meldsBox: document.getElementById("meldsBox"),
   logBox: document.getElementById("logBox"),
   tutorialBanner: document.getElementById("tutorialBanner"),
   handHeader: document.getElementById("handHeader"),
+  sortHandBtn: document.getElementById("sortHandBtn"),
   handScroll: document.getElementById("handScroll"),
   modalOverlay: document.getElementById("modalOverlay"),
   modalTitle: document.getElementById("modalTitle"),
@@ -63,6 +67,28 @@ let eventSource = null;
 let currentState = null;
 let lastWinnerKey = null;
 let serverClockOffset = 0;
+let selectedCardId = null;
+let sortMode = 0; // 0: rank, 1: pairs/tongs first, 2: red/aiao first
+const SORT_LABELS = ["🔀 เรียง: ตามแต้ม", "🔀 เรียง: จับกลุ่มตอง/คู่", "🔀 เรียง: ไพ่แดง/เอี่ยวก่อน"];
+const RED_FACES = new Set(["เอี่ยวพญา", "เอี่ยวนาง", "เก้าแดง"]);
+
+function sortHandCards(cards) {
+  const arr = [...cards];
+  if (sortMode === 1) {
+    const counts = {};
+    for (const c of arr) counts[c.face] = (counts[c.face] || 0) + 1;
+    arr.sort((a, b) => counts[b.face] - counts[a.face] || a.rank - b.rank || a.face.localeCompare(b.face) || a.id - b.id);
+  } else if (sortMode === 2) {
+    arr.sort((a, b) => {
+      const ra = RED_FACES.has(a.face) ? 0 : 1;
+      const rb = RED_FACES.has(b.face) ? 0 : 1;
+      return ra - rb || a.rank - b.rank || a.face.localeCompare(b.face) || a.id - b.id;
+    });
+  } else {
+    arr.sort((a, b) => a.rank - b.rank || a.face.localeCompare(b.face) || a.id - b.id);
+  }
+  return arr;
+}
 
 function loadLocalProfile() {
   try {
@@ -208,6 +234,7 @@ els.startBtn.onclick = () => {
     action: "START_ROUND",
     maxPlayers: Number(els.playerCountSelect.value),
     allowKheowWan: els.kheowWanChk.checked,
+    allowDiscardPong: els.discardPongChk ? els.discardPongChk.checked : false,
     baseBet: Number(els.betSelect.value),
   });
 };
@@ -226,15 +253,35 @@ if (els.resetRoomBtn) {
 }
 els.pickBtn.onclick = () => sendAction({ action: "PICK_DISCARD" });
 els.drawBtn.onclick = () => sendAction({ action: "DRAW" });
+if (els.deckPileBtn) {
+  els.deckPileBtn.onclick = () => sendAction({ action: "DRAW" });
+}
+if (els.discardConfirmBtn) {
+  els.discardConfirmBtn.onclick = () => {
+    if (selectedCardId !== null) {
+      const cid = selectedCardId;
+      selectedCardId = null;
+      sendAction({ action: "DISCARD", cardId: cid });
+    }
+  };
+}
+if (els.sortHandBtn) {
+  els.sortHandBtn.onclick = () => {
+    sortMode = (sortMode + 1) % SORT_LABELS.length;
+    els.sortHandBtn.textContent = SORT_LABELS[sortMode];
+    renderState();
+  };
+}
 els.pongBtn.onclick = () => sendAction({ action: "ACCEPT_PONG" });
 els.passPongBtn.onclick = () => sendAction({ action: "DECLINE_PONG" });
 els.tutorialChk.onchange = () => renderState();
 
-function makeCardButton(card, { clickable = false, isGeng = false, isRecommended = false } = {}) {
+function makeCardButton(card, { clickable = false, isGeng = false, isRecommended = false, isSelected = false } = {}) {
   const btn = document.createElement("button");
   btn.className = "card-btn";
   if (isGeng) btn.classList.add("geng");
   if (isRecommended) btn.classList.add("recommended");
+  if (isSelected) btn.classList.add("selected");
   btn.disabled = !clickable;
   btn.title = `${card.face} (${card.family})${isGeng ? " ★ เก็ง" : ""}${isRecommended ? " 💡 แนะนำให้ตี" : ""}`;
 
@@ -266,12 +313,24 @@ function renderState() {
     els.seatsRow.appendChild(div);
   }
 
-  // 2. Deck & Last Discard
+  // 2. Deck & Last Discard (both clickable when it's your TURN_ACTION!)
+  const isMyTurn = curTurn === mySeat;
+  const pendingPong = st.pendingPongCard;
+  const canPickDiscard = isMyTurn && phase === "TURN_ACTION" && Boolean(st.lastDiscard) && !pendingPong;
+  const canDrawDeck = isMyTurn && phase === "TURN_ACTION" && !pendingPong;
+
   els.deckCount.textContent = `${st.deckCount} ใบ`;
+  if (els.deckPileBtn) els.deckPileBtn.disabled = !canDrawDeck;
+
   els.discardSlot.innerHTML = "";
   if (st.lastDiscard) {
     els.discardSlot.className = "";
-    els.discardSlot.appendChild(makeCardButton(st.lastDiscard, { clickable: false }));
+    const discardBtn = makeCardButton(st.lastDiscard, { clickable: canPickDiscard });
+    if (canPickDiscard) {
+      discardBtn.title = `คลิกเพื่อเก็บไพ่ [${st.lastDiscard.face}]`;
+      discardBtn.onclick = () => sendAction({ action: "PICK_DISCARD" });
+    }
+    els.discardSlot.appendChild(discardBtn);
   } else {
     els.discardSlot.className = "discard-empty";
     els.discardSlot.innerHTML = "ไพ่ที่ตีล่าสุด<br/>(ว่าง)";
@@ -292,22 +351,43 @@ function renderState() {
   }
 
   // 4. My Hand & Tutorial Hint
-  const pendingPong = st.pendingPongCard;
   const canDiscard = curTurn === mySeat && ["DEALER_DISCARD", "MUST_DISCARD"].includes(phase) && !pendingPong;
+  if (!canDiscard || !st.myHand.some((c) => c.id === selectedCardId)) {
+    selectedCardId = null;
+  }
   const tutorialOn = els.tutorialChk.checked;
   const recId = tutorialOn && canDiscard && st.aiDiscardHint ? st.aiDiscardHint.id : null;
+  const sortedHand = sortHandCards(st.myHand);
 
   els.handScroll.innerHTML = "";
-  for (const c of st.myHand) {
+  for (const c of sortedHand) {
+    const isSel = c.id === selectedCardId;
     const btn = makeCardButton(c, {
       clickable: canDiscard,
       isGeng: me && c.face === me.gengFace,
       isRecommended: c.id === recId,
+      isSelected: isSel,
     });
     if (canDiscard) {
-      btn.onclick = () => sendAction({ action: "DISCARD", cardId: c.id });
+      btn.onclick = () => {
+        if (selectedCardId === c.id) {
+          // Tap selected card a 2nd time -> confirm discard
+          selectedCardId = null;
+          sendAction({ action: "DISCARD", cardId: c.id });
+        } else {
+          selectedCardId = c.id;
+          renderState();
+        }
+      };
     }
     els.handScroll.appendChild(btn);
+  }
+
+  if (els.discardConfirmBtn) {
+    els.discardConfirmBtn.classList.toggle("hidden", !canDiscard);
+    els.discardConfirmBtn.disabled = selectedCardId === null;
+    const selCard = sortedHand.find((c) => c.id === selectedCardId);
+    els.discardConfirmBtn.textContent = selCard ? `🗑️ ตีไพ่ [${selCard.face}]` : "🗑️ กดเลือกไพ่ที่จะตี";
   }
 
   els.handHeader.textContent = me
@@ -315,9 +395,8 @@ function renderState() {
     : "ไพ่บนมือของคุณ:";
 
   // 5. Buttons & Status
-  const isMyTurn = curTurn === mySeat;
-  els.pickBtn.disabled = !(isMyTurn && phase === "TURN_ACTION" && st.lastDiscard && !pendingPong);
-  els.drawBtn.disabled = !(isMyTurn && phase === "TURN_ACTION" && !pendingPong);
+  els.pickBtn.disabled = !canPickDiscard;
+  els.drawBtn.disabled = !canDrawDeck;
   if (els.abortVoteBtn) {
     const canAbort = !["LOBBY", "ROUND_OVER"].includes(phase) && !st.myAbortVoted;
     els.abortVoteBtn.disabled = !canAbort;

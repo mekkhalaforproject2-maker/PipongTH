@@ -38,11 +38,15 @@ function testEngine() {
   assert.ok(res);
   assert.strictEqual(res.rank, WIN_RANK.KIN_CHONG);
 
-  const game2 = new PaipongGame(4, true, 10);
+  const game2 = new PaipongGame(4, true, 10, true);
   const { totalWon } = game2.settleChips(game2.players[0], res);
   assert.strictEqual(totalWon, 30);
   assert.strictEqual(game2.players[0].chips, 1030);
   assert.strictEqual(game2.players.reduce((s, p) => s + p.chips, 0), 4000);
+
+  // Test optional discard-pong rule
+  game2.players[2].hand = makeCards("สี่นม", "สี่นม");
+  assert.strictEqual(game2.findDiscardPongPlayer(makeCards("สี่นม")[0], 0), 2);
   console.log("✔ JS Engine tests passed");
 }
 

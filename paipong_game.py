@@ -1,5 +1,6 @@
 import json
 import os
+import random
 import sys
 from typing import Optional
 from PyQt6.QtWidgets import (
@@ -229,12 +230,21 @@ class PaipongApp(QWidget):
         pileRow = QHBoxLayout()
         pileRow.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-        self.deckLabel = QLabel("กองจั่ว\n120 ใบ")
+        self.deckLabel = QPushButton("กองจั่ว\n120 ใบ")
         self.deckLabel.setFixedSize(96, 150)
-        self.deckLabel.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.deckLabel.setStyleSheet(
-            "background-color: #1B4332; border: 2px dashed #95D5B2; border-radius: 8px; font-weight: bold;"
-        )
+        self.deckLabel.setEnabled(False)
+        self.deckLabel.clicked.connect(self.humanDrawCard)
+        self.deckLabel.setStyleSheet("""
+            QPushButton {
+                background-color: #1B4332; border: 2px dashed #95D5B2; border-radius: 8px; font-weight: bold; color: #F8F9FA;
+            }
+            QPushButton:enabled {
+                border: 2px solid #FFD166;
+            }
+            QPushButton:hover:enabled {
+                background-color: #245742;
+            }
+        """)
         pileRow.addWidget(self.deckLabel)
 
         self.discardContainer = QHBoxLayout()
@@ -432,11 +442,19 @@ class PaipongApp(QWidget):
             )
             self.opponentsLayout.addWidget(box, 0, idx - 1)
 
-        # 2. Deck & Last Discard
+        # 2. Deck & Last Discard (clickable when it's human's TURN_ACTION)
+        human = self.game.players[self.game.human_index]
+        is_human_turn = self.game.current_turn == human.index
+        can_draw_deck = is_human_turn and self.game.phase == "TURN_ACTION" and self.pending_pong_card is None
+        can_pick_discard = can_draw_deck and self.game.last_discard is not None
+
         self.deckLabel.setText(f"กองจั่ว\nเหลือ {len(self.game.deck)} ใบ")
+        self.deckLabel.setEnabled(can_draw_deck)
         self.clearLayout(self.discardContainer)
         if self.game.last_discard:
-            cw = CardWidget(self.game.last_discard, clickable=False)
+            cw = CardWidget(self.game.last_discard, clickable=can_pick_discard)
+            if can_pick_discard:
+                cw.clicked.connect(self.humanPickDiscard)
             self.discardContainer.addWidget(cw)
         else:
             lbl = QLabel("ไพ่ที่ตีล่าสุด\n(ว่าง)")
@@ -446,7 +464,6 @@ class PaipongApp(QWidget):
             self.discardContainer.addWidget(lbl)
 
         # 3. Human Melds
-        human = self.game.players[self.game.human_index]
         self.clearLayout(self.meldsLayout)
         if not human.pong_melds:
             self.meldsLayout.addWidget(QLabel("  (ยังไม่มีไพ่ผ่อง)"))
@@ -573,7 +590,7 @@ class PaipongApp(QWidget):
         if not self.game or self.game.phase == "ROUND_OVER" or self.pending_pong_card is not None:
             return
         if self.game.current_turn != self.game.human_index:
-            QTimer.singleShot(550, self.runAITurn)
+            QTimer.singleShot(random.randint(5000, 9000), self.runAITurn)
 
     def recordRoundOutcome(self, winner: Player):
         self.profile_games += 1
