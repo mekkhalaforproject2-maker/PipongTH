@@ -1,0 +1,4 @@
+__pycache__/
+*.pyc
+paipong_saves.json
+.DS_Store

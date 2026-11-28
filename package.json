@@ -1,0 +1,13 @@
+{
+  "name": "thai-paipong-online",
+  "version": "1.0.0",
+  "description": "Thai Paipong (ไพ่ผ่องไทย) 16:9 Online Web Game",
+  "main": "web/server.js",
+  "scripts": {
+    "start": "node web/server.js",
+    "test": "node web/test_engine.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
