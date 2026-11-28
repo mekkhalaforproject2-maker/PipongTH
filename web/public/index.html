@@ -33,7 +33,11 @@
         <label class="chk"><input id="tutorialChk" type="checkbox" checked /> สอนเล่น</label>
         <button id="refillBtn" class="btn btn-dark">+1000 ชิป</button>
         <button id="startBtn" class="btn btn-orange" disabled>เริ่มเกมใหม่</button>
+        <button id="abortVoteBtn" class="btn btn-dark" disabled title="โหวตยุติรอบกลางคัน (ชิปคงเดิม)">🗳️ ล้มรอบ</button>
+        <button id="resetRoomBtn" class="btn btn-red" disabled title="ล้างกระดานและรีเซ็ตชิปเป็น 1,000">ล้างกระดาน</button>
         <button id="rulesBtn" class="btn btn-blue">วิธีเล่น</button>
+        <button id="rotateBtn" class="btn btn-dark" title="สลับเลย์เอาต์ แนวตั้ง / แนวนอน">🔄 แนวตั้ง/แนวนอน</button>
+        <button id="fullscreenBtn" class="btn btn-dark" title="โหมดเต็มจอ">⛶ เต็มจอ</button>
       </div>
     </header>
 
@@ -43,7 +47,10 @@
     <!-- Middle 16:9 Table + Right Panel -->
     <main class="middle-area">
       <section class="table-felt">
-        <div id="statusText" class="status-banner">ใส่ชื่อแล้วกด 'เข้าห้อง' เพื่อเล่นกับเพื่อนหรือบอท</div>
+        <div class="status-row">
+          <div id="statusText" class="status-banner">ใส่ชื่อแล้วกด 'เข้าห้อง' เพื่อเล่นกับเพื่อนหรือบอท</div>
+          <div id="turnTimerBadge" class="timer-badge hidden">⏱️ 180s</div>
+        </div>
         <div class="piles-and-actions">
           <div class="pile-box">
             <div class="deck-card">

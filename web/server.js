@@ -16,6 +16,9 @@ const { GENG_ELIGIBLE_FACES, PaipongGame } = require("./paipongEngine");
 
 const PUBLIC_DIR = path.join(__dirname, "public");
 const CARDS_DIR = path.join(__dirname, "..", "paipong_cards");
+const TURN_TIMEOUT_MS = 180000;
+const PONG_TIMEOUT_MS = 45000;
+const RECONNECT_GRACE_MS = 45000;
 
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8",
@@ -38,17 +41,54 @@ class Room {
     this.pendingPongCard = null;
     this.pendingPongPlayer = null;
     this.pendingDrawerIndex = null;
+    this.turnDeadline = null;
+    this.abortVotes = new Set();        // set of seatIndex voting to abort round
+    this.disconnectedSeats = new Map(); // name -> { seat, timer }
+  }
+
+  refreshTurnDeadline() {
+    if (!this.game || this.game.phase === "ROUND_OVER" || this.game.phase === "LOBBY") {
+      this.turnDeadline = null;
+      return;
+    }
+    if (this.pendingPongCard !== null && this.pendingPongPlayer !== null) {
+      this.turnDeadline = this.seats.has(this.pendingPongPlayer) ? Date.now() + PONG_TIMEOUT_MS : null;
+      return;
+    }
+    if (this.seats.has(this.game.currentTurn)) {
+      this.turnDeadline = Date.now() + TURN_TIMEOUT_MS;
+    } else {
+      this.turnDeadline = null;
+    }
   }
 
   assignSeat(client) {
+    // 1. Reclaim disconnected seat if same name reconnects within grace period
+    const held = this.disconnectedSeats.get(client.name);
+    if (held !== undefined) {
+      clearTimeout(held.timer);
+      this.disconnectedSeats.delete(client.name);
+      this.seats.set(held.seat, client.id);
+      client.seat = held.seat;
+      client.reclaimed = true;
+      return held.seat;
+    }
+    // 2. Otherwise assign first open bot seat
     for (let i = 0; i < this.maxPlayers; i++) {
-      if (!this.seats.has(i)) {
+      if (!this.seats.has(i) && !this.isSeatHeld(i)) {
         this.seats.set(i, client.id);
         client.seat = i;
         return i;
       }
     }
     return null;
+  }
+
+  isSeatHeld(seatIdx) {
+    for (const h of this.disconnectedSeats.values()) {
+      if (h.seat === seatIdx) return true;
+    }
+    return false;
   }
 
   syncNames() {
@@ -60,6 +100,14 @@ class Room {
       if (client) {
         this.game.players[i].isHuman = true;
         this.game.players[i].name = `${client.name}${tag}`;
+        if (typeof client.initialChips === "number") {
+          this.game.players[i].chips = client.initialChips;
+          client.initialChips = null;
+        }
+        if (typeof client.initialScore === "number") {
+          this.game.players[i].score = client.initialScore;
+          client.initialScore = null;
+        }
       } else {
         this.game.players[i].isHuman = false;
         this.game.players[i].name = `บอท ${i + 1}${tag}`;
@@ -99,6 +147,7 @@ class Room {
     this.pendingPongCard = null;
     this.pendingPongPlayer = null;
     this.pendingDrawerIndex = null;
+    this.abortVotes.clear();
     this.syncNames();
     this.game.startRound();
 
@@ -108,6 +157,34 @@ class Room {
         this.game.players[seat].gengFace = c.gengFace;
       }
     }
+    this.refreshTurnDeadline();
+  }
+
+  resetRoom() {
+    this.game = null;
+    this.pendingPongCard = null;
+    this.pendingPongPlayer = null;
+    this.pendingDrawerIndex = null;
+    this.turnDeadline = null;
+    this.abortVotes.clear();
+    for (const h of this.disconnectedSeats.values()) clearTimeout(h.timer);
+    this.disconnectedSeats.clear();
+    for (const c of this.clients.values()) {
+      c.initialChips = 1000;
+      c.initialScore = 0;
+    }
+  }
+
+  abortRound() {
+    if (!this.game || ["LOBBY", "ROUND_OVER"].includes(this.game.phase)) return;
+    this.game.phase = "ROUND_OVER";
+    this.game.winner = null;
+    this.pendingPongCard = null;
+    this.pendingPongPlayer = null;
+    this.pendingDrawerIndex = null;
+    this.turnDeadline = null;
+    this.abortVotes.clear();
+    this.game.log("🚫 ยุติรอบกลางคัน (เสมอ) — ชิปและคะแนนคงเดิม กด 'เริ่มเกมใหม่' เพื่อแจกไพ่ต่อ");
   }
 
   buildStateForClient(client) {
@@ -173,6 +250,11 @@ class Room {
       myHand,
       seats: seatsInfo,
       pendingPongCard: this.pendingPongPlayer === seatIdx ? this.pendingPongCard : null,
+      turnDeadline: this.turnDeadline,
+      serverNow: Date.now(),
+      abortVotes: this.abortVotes.size,
+      abortNeeded: Math.floor(this.seats.size / 2) + 1,
+      myAbortVoted: this.abortVotes.has(seatIdx),
       aiDiscardHint,
       aiShouldPick,
       winner: this.game && this.game.winner
@@ -209,10 +291,52 @@ function createWebServer() {
     return rooms.get(clean);
   };
 
-  // Bot loop every 650ms across all active rooms
+  // Bot & Turn-Timeout loop every 500ms across all active rooms
   const botTimer = setInterval(() => {
     for (const room of rooms.values()) {
       if (!room.game || room.game.phase === "ROUND_OVER") continue;
+
+      // 1. Check human turn/pong timeout
+      if (room.turnDeadline && Date.now() >= room.turnDeadline) {
+        if (room.pendingPongCard !== null && room.pendingPongPlayer !== null) {
+          const pName = room.game.players[room.pendingPongPlayer]?.name || "ผู้เล่น";
+          const card = room.pendingPongCard;
+          const drawer = room.pendingDrawerIndex;
+          room.pendingPongCard = null;
+          room.pendingPongPlayer = null;
+          room.pendingDrawerIndex = null;
+          if (drawer !== null) room.game.declinePong(drawer, card);
+          room.game.log(`⏱️ หมดเวลาผ่อง! ${pName} ผ่านอัตโนมัติ`);
+          room.refreshTurnDeadline();
+          room.broadcast();
+          continue;
+        }
+        const idx = room.game.currentTurn;
+        if (room.seats.has(idx)) {
+          const hp = room.game.players[idx];
+          if (["DEALER_DISCARD", "MUST_DISCARD"].includes(room.game.phase)) {
+            const c = room.game.chooseAiDiscard(hp);
+            room.game.log(`⏱️ หมดเวลา! ระบบตีไพ่ [${c.face}] ให้ ${hp.name} อัตโนมัติ`);
+            room.game.discardCard(idx, c.id);
+          } else if (room.game.phase === "TURN_ACTION") {
+            room.game.log(`⏱️ หมดเวลา! ระบบจั่วไพ่ให้ ${hp.name} อัตโนมัติ`);
+            const res = room.game.drawFromDeck(idx);
+            if (res.event === "CAN_PONG") {
+              if (room.seats.has(res.pongPlayerIndex)) {
+                room.pendingPongCard = res.card;
+                room.pendingPongPlayer = res.pongPlayerIndex;
+                room.pendingDrawerIndex = idx;
+              } else {
+                room.game.executePong(res.pongPlayerIndex, res.card);
+              }
+            }
+          }
+          room.refreshTurnDeadline();
+          room.broadcast();
+          continue;
+        }
+      }
+
       if (room.pendingPongCard !== null) continue;
       const idx = room.game.currentTurn;
       if (room.seats.has(idx)) continue; // Human's turn
@@ -237,9 +361,10 @@ function createWebServer() {
           }
         }
       }
+      room.refreshTurnDeadline();
       room.broadcast();
     }
-  }, 650);
+  }, 500);
 
   const server = http.createServer((req, res) => {
     const urlObj = new URL(req.url, `http://${req.headers.host || "localhost"}`);
@@ -250,9 +375,13 @@ function createWebServer() {
       const room = getRoom(urlObj.searchParams.get("room"));
       const name = (urlObj.searchParams.get("name") || "ผู้เล่น").trim().slice(0, 20) || "ผู้เล่น";
       const gengFace = urlObj.searchParams.get("geng") || GENG_ELIGIBLE_FACES[0];
+      const rawChips = Number(urlObj.searchParams.get("chips"));
+      const rawScore = Number(urlObj.searchParams.get("score"));
+      const initialChips = Number.isFinite(rawChips) ? Math.max(0, Math.min(1000000, Math.floor(rawChips))) : 1000;
+      const initialScore = Number.isFinite(rawScore) ? Math.max(0, Math.floor(rawScore)) : 0;
       const playerId = crypto.randomUUID();
 
-      const client = { id: playerId, name, seat: null, gengFace, res };
+      const client = { id: playerId, name, seat: null, gengFace, initialChips, initialScore, res };
       const seat = room.assignSeat(client);
       if (seat === null) {
         res.writeHead(409, { "Content-Type": "application/json; charset=utf-8" });
@@ -262,7 +391,11 @@ function createWebServer() {
       room.clients.set(playerId, client);
       room.syncNames();
       if (room.game) {
-        room.game.log(`🌐 ${name} เข้าร่วมโต๊ะ (ที่นั่ง ${seat + 1})`);
+        room.game.log(
+          client.reclaimed
+            ? `🔄 ${name} กลับเข้าสู่โต๊ะแล้ว (ที่นั่ง ${seat + 1})`
+            : `🌐 ${name} เข้าร่วมโต๊ะ (ที่นั่ง ${seat + 1})`
+        );
       }
 
       res.writeHead(200, {
@@ -275,8 +408,10 @@ function createWebServer() {
       req.on("close", () => {
         room.clients.delete(playerId);
         if (client.seat !== null && room.seats.get(client.seat) === playerId) {
-          room.seats.delete(client.seat);
-          if (room.pendingPongPlayer === client.seat && room.pendingPongCard) {
+          const leftSeat = client.seat;
+          room.seats.delete(leftSeat);
+          room.abortVotes.delete(leftSeat);
+          if (room.pendingPongPlayer === leftSeat && room.pendingPongCard) {
             const card = room.pendingPongCard;
             const drawer = room.pendingDrawerIndex;
             room.pendingPongCard = null;
@@ -284,8 +419,21 @@ function createWebServer() {
             room.pendingDrawerIndex = null;
             if (room.game && drawer !== null) room.game.declinePong(drawer, card);
           }
-          room.syncNames();
-          if (room.game) room.game.log(`🔌 ${client.name} ออกจากห้อง (บอทเล่นแทนที่นั่ง ${client.seat + 1})`);
+
+          if (room.game && !["LOBBY", "ROUND_OVER"].includes(room.game.phase)) {
+            room.game.log(`⏳ ${client.name} หลุดการเชื่อมต่อ (รอ 45 วินาทีก่อนให้บอทเล่นแทน)`);
+            const timer = setTimeout(() => {
+              room.disconnectedSeats.delete(client.name);
+              room.syncNames();
+              if (room.game) room.game.log(`🤖 หมดเวลารอ ${client.name} — บอทเข้าเล่นแทนที่นั่ง ${leftSeat + 1}`);
+              room.refreshTurnDeadline();
+              room.broadcast();
+            }, RECONNECT_GRACE_MS);
+            room.disconnectedSeats.set(client.name, { seat: leftSeat, timer });
+          } else {
+            room.syncNames();
+            if (room.game) room.game.log(`🔌 ${client.name} ออกจากห้อง`);
+          }
           room.broadcast();
         }
       });
@@ -317,6 +465,18 @@ function createWebServer() {
               allowKheowWan: Boolean(msg.allowKheowWan),
               baseBet: Number(msg.baseBet),
             });
+          } else if (action === "RESET_ROOM") {
+            room.resetRoom();
+          } else if (action === "VOTE_ABORT" && room.game && client.seat !== null) {
+            if (!["LOBBY", "ROUND_OVER"].includes(room.game.phase)) {
+              room.abortVotes.add(client.seat);
+              const needed = Math.floor(room.seats.size / 2) + 1;
+              if (room.abortVotes.size >= needed) {
+                room.abortRound();
+              } else {
+                room.game.log(`🗳️ ${client.name} เสนอล้มรอบ (${room.abortVotes.size}/${needed} เสียง)`);
+              }
+            }
           } else if (action === "SET_GENG") {
             if (GENG_ELIGIBLE_FACES.includes(msg.gengFace)) {
               client.gengFace = msg.gengFace;
@@ -359,6 +519,7 @@ function createWebServer() {
               }
             }
           }
+          room.refreshTurnDeadline();
           room.broadcast();
           res.writeHead(200, { "Content-Type": "application/json" });
           res.end(JSON.stringify({ ok: true }));

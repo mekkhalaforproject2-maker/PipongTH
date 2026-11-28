@@ -137,6 +137,26 @@ async function testServer() {
   });
   assert.strictEqual(imgStatus, 200);
 
+  // Test VOTE_ABORT (both Alice and Bob vote -> round aborts cleanly as draw)
+  if (d2.phase !== "ROUND_OVER") {
+    await postJson(`${base}/api/action`, { roomId: "testroom", playerId: s1.playerId, action: "VOTE_ABORT" });
+    await postJson(`${base}/api/action`, { roomId: "testroom", playerId: s2.playerId, action: "VOTE_ABORT" });
+    let aborted = await c1.nextState();
+    while (aborted.phase !== "ROUND_OVER") aborted = await c1.nextState();
+    assert.strictEqual(aborted.winner, null);
+  }
+
+  // Test RESET_ROOM
+  const resetRes = await postJson(`${base}/api/action`, {
+    roomId: "testroom",
+    playerId: s1.playerId,
+    action: "RESET_ROOM",
+  });
+  assert.strictEqual(resetRes.status, 200);
+  let r1 = await c1.nextState();
+  while (r1.phase !== "LOBBY") r1 = await c1.nextState();
+  assert.strictEqual(r1.phase, "LOBBY");
+
   c1.close();
   c2.close();
   srv.closeAllConnections();

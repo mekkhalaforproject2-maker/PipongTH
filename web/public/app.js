@@ -21,9 +21,14 @@ const els = {
   tutorialChk: document.getElementById("tutorialChk"),
   refillBtn: document.getElementById("refillBtn"),
   startBtn: document.getElementById("startBtn"),
+  abortVoteBtn: document.getElementById("abortVoteBtn"),
+  resetRoomBtn: document.getElementById("resetRoomBtn"),
   rulesBtn: document.getElementById("rulesBtn"),
+  rotateBtn: document.getElementById("rotateBtn"),
+  fullscreenBtn: document.getElementById("fullscreenBtn"),
   seatsRow: document.getElementById("seatsRow"),
   statusText: document.getElementById("statusText"),
+  turnTimerBadge: document.getElementById("turnTimerBadge"),
   deckCount: document.getElementById("deckCount"),
   discardSlot: document.getElementById("discardSlot"),
   pickBtn: document.getElementById("pickBtn"),
@@ -57,6 +62,26 @@ if (urlParams.get("room")) {
 let eventSource = null;
 let currentState = null;
 let lastWinnerKey = null;
+let serverClockOffset = 0;
+
+function loadLocalProfile() {
+  try {
+    return JSON.parse(localStorage.getItem("paipong_web_profile") || "{}");
+  } catch {
+    return {};
+  }
+}
+
+function saveLocalProfile(name, chips, score) {
+  try {
+    localStorage.setItem("paipong_web_profile", JSON.stringify({ name, chips, score }));
+  } catch {}
+}
+
+const savedProfile = loadLocalProfile();
+if (savedProfile.name) {
+  els.nameInput.value = savedProfile.name;
+}
 
 function showModal(title, body) {
   els.modalTitle.textContent = title;
@@ -65,6 +90,47 @@ function showModal(title, body) {
 }
 
 els.modalCloseBtn.onclick = () => els.modalOverlay.classList.add("hidden");
+
+const appShell = document.querySelector(".app-shell");
+let layoutMode = "auto"; // auto -> portrait -> landscape
+
+if (els.rotateBtn && appShell) {
+  els.rotateBtn.onclick = async () => {
+    if (layoutMode === "auto") {
+      layoutMode = window.innerWidth <= 700 ? "landscape" : "portrait";
+    } else {
+      layoutMode = layoutMode === "portrait" ? "landscape" : "portrait";
+    }
+    appShell.classList.toggle("force-portrait", layoutMode === "portrait");
+    appShell.classList.toggle("force-landscape", layoutMode === "landscape");
+    els.rotateBtn.textContent = layoutMode === "portrait" ? "🔄 แนวตั้ง" : "🔄 แนวนอน";
+
+    // Also try physical screen orientation lock if in fullscreen on mobile
+    if (document.fullscreenElement && screen.orientation && screen.orientation.lock) {
+      screen.orientation.lock(layoutMode === "portrait" ? "portrait" : "landscape").catch(() => {});
+    }
+  };
+}
+
+if (els.fullscreenBtn) {
+  els.fullscreenBtn.onclick = async () => {
+    try {
+      if (!document.fullscreenElement) {
+        await document.documentElement.requestFullscreen();
+        if (screen.orientation && screen.orientation.lock) {
+          screen.orientation.lock("landscape").catch(() => {});
+        }
+      } else {
+        await document.exitFullscreen();
+      }
+    } catch {
+      showModal("โหมดเต็มจอ", "เบราว์เซอร์นี้ไม่รองรับการกดเต็มจออัตโนมัติ (สามารถกดเมนู ⋮ → เพิ่มลงหน้าจอหลัก เพื่อเล่นแบบเต็มจอได้ครับ)");
+    }
+  };
+  document.addEventListener("fullscreenchange", () => {
+    els.fullscreenBtn.textContent = document.fullscreenElement ? "✕ ออกเต็มจอ" : "⛶ เต็มจอ";
+  });
+}
 
 els.rulesBtn.onclick = () => {
   showModal(
@@ -107,18 +173,32 @@ async function sendAction(payload) {
 els.joinBtn.onclick = () => {
   if (eventSource) eventSource.close();
   const room = encodeURIComponent(els.roomInput.value.trim() || "room1");
-  const name = encodeURIComponent(els.nameInput.value.trim() || "ผู้เล่น");
+  const rawName = els.nameInput.value.trim() || "ผู้เล่น";
+  const name = encodeURIComponent(rawName);
   const geng = encodeURIComponent(els.gengSelect.value);
+  const prof = loadLocalProfile();
+  const chipsParam = prof.name === rawName && typeof prof.chips === "number" ? prof.chips : 1000;
+  const scoreParam = prof.name === rawName && typeof prof.score === "number" ? prof.score : 0;
 
-  eventSource = new EventSource(`/api/events?room=${room}&name=${name}&geng=${geng}`);
+  eventSource = new EventSource(
+    `/api/events?room=${room}&name=${name}&geng=${geng}&chips=${chipsParam}&score=${scoreParam}`
+  );
   eventSource.onmessage = (ev) => {
     currentState = JSON.parse(ev.data);
+    if (typeof currentState.serverNow === "number") {
+      serverClockOffset = currentState.serverNow - Date.now();
+    }
+    const me = currentState.seats?.[currentState.yourSeat];
+    if (me) {
+      saveLocalProfile(rawName, me.chips, me.score);
+    }
     renderState();
   };
   eventSource.onerror = () => {
     els.statusText.textContent = "การเชื่อมต่อขาดหาย กำลังเชื่อมต่อใหม่...";
   };
   els.startBtn.disabled = false;
+  if (els.resetRoomBtn) els.resetRoomBtn.disabled = false;
   els.joinBtn.textContent = "เปลี่ยนห้อง/ชื่อ";
 };
 
@@ -134,6 +214,16 @@ els.startBtn.onclick = () => {
 
 els.gengSelect.onchange = () => sendAction({ action: "SET_GENG", gengFace: els.gengSelect.value });
 els.refillBtn.onclick = () => sendAction({ action: "REFILL_CHIPS" });
+if (els.abortVoteBtn) {
+  els.abortVoteBtn.onclick = () => sendAction({ action: "VOTE_ABORT" });
+}
+if (els.resetRoomBtn) {
+  els.resetRoomBtn.onclick = () => {
+    lastWinnerKey = null;
+    saveLocalProfile(els.nameInput.value.trim() || "ผู้เล่น", 1000, 0);
+    sendAction({ action: "RESET_ROOM" });
+  };
+}
 els.pickBtn.onclick = () => sendAction({ action: "PICK_DISCARD" });
 els.drawBtn.onclick = () => sendAction({ action: "DRAW" });
 els.pongBtn.onclick = () => sendAction({ action: "ACCEPT_PONG" });
@@ -228,6 +318,11 @@ function renderState() {
   const isMyTurn = curTurn === mySeat;
   els.pickBtn.disabled = !(isMyTurn && phase === "TURN_ACTION" && st.lastDiscard && !pendingPong);
   els.drawBtn.disabled = !(isMyTurn && phase === "TURN_ACTION" && !pendingPong);
+  if (els.abortVoteBtn) {
+    const canAbort = !["LOBBY", "ROUND_OVER"].includes(phase) && !st.myAbortVoted;
+    els.abortVoteBtn.disabled = !canAbort;
+    els.abortVoteBtn.textContent = st.abortVotes > 0 ? `🗳️ ล้มรอบ (${st.abortVotes}/${st.abortNeeded})` : "🗳️ ล้มรอบ";
+  }
   els.pongBtn.classList.toggle("hidden", !pendingPong);
   els.passPongBtn.classList.toggle("hidden", !pendingPong);
 
@@ -282,4 +377,19 @@ function renderState() {
   // 7. Logs
   els.logBox.innerHTML = st.logs.map((l) => `<div>${l}</div>`).join("");
   els.logBox.scrollTop = els.logBox.scrollHeight;
+  updateTurnTimerBadge();
 }
+
+function updateTurnTimerBadge() {
+  if (!els.turnTimerBadge) return;
+  if (!currentState || !currentState.turnDeadline || ["LOBBY", "ROUND_OVER"].includes(currentState.phase)) {
+    els.turnTimerBadge.classList.add("hidden");
+    return;
+  }
+  const leftSec = Math.max(0, Math.ceil((currentState.turnDeadline - (Date.now() + serverClockOffset)) / 1000));
+  els.turnTimerBadge.classList.remove("hidden");
+  els.turnTimerBadge.textContent = `⏱️ ${leftSec}s`;
+  els.turnTimerBadge.classList.toggle("urgent", leftSec <= 5);
+}
+
+setInterval(updateTurnTimerBadge, 250);
